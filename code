@@ -1,0 +1,128 @@
+import numpy as np
+import matplotlib.pyplot as plt
+from scipy.integrate import odeint
+import random
+
+# ==========================================
+# 1. 参数设置 (Parameters)
+# ==========================================
+# 反应速率常数 (随机速率常数)
+c1 = 0.001  # S + E -> ES
+c2 = 0.005  # ES -> S + E
+c3 = 0.05   # ES -> P + E
+
+# 初始分子数量 (离散)
+S_init = 300   # 底物
+E_init = 50    # 酶
+ES_init = 0    # 酶-底物复合物
+P_init = 0     # 产物
+
+# 模拟时间设置
+t_final = 100
+
+# ==========================================
+# 2. 确定性模型求解 (Deterministic ODE)
+# ==========================================
+def reaction_rates(y, t, k1, k2, k3):
+    S, E, ES, P = y
+    # 宏观速率方程
+    dS_dt = -k1 * S * E + k2 * ES
+    dE_dt = -k1 * S * E + k2 * ES + k3 * ES
+    dES_dt = k1 * S * E - k2 * ES - k3 * ES
+    dP_dt = k3 * ES
+    return [dS_dt, dE_dt, dES_dt, dP_dt]
+
+# 定义时间网格
+t_grid = np.linspace(0, t_final, 1000)
+# 求解 ODE
+y0 = [S_init, E_init, ES_init, P_init]
+solution = odeint(reaction_rates, y0, t_grid, args=(c1, c2, c3))
+
+# ==========================================
+# 3. 随机模型求解 (Gillespie SSA)
+# ==========================================
+def gillespie_ssa(S, E, ES, P, t_max):
+    # 记录数据轨迹：时间, S, E, ES, P
+    t_points = [0.0]
+    s_points = [S]
+    p_points = [P]
+    es_points = [ES]
+    
+    t = 0.0
+    while t < t_max:
+        # --- 步骤 A: 计算反应倾向 (Propensities) ---
+        a1 = c1 * S * E  # S + E -> ES
+        a2 = c2 * ES     # ES -> S + E
+        a3 = c3 * ES     # ES -> P + E
+        a0 = a1 + a2 + a3 # 总倾向函数
+        
+        # 如果没有反应可以发生，跳出循环
+        if a0 == 0:
+            break
+            
+        # --- 步骤 B: 确定下一次反应发生的时间 (tau) ---
+        # 核心概率论点：等待时间服从指数分布 Exp(a0)
+        r1 = np.random.random()
+        tau = (1.0 / a0) * np.log(1.0 / r1)
+        
+        # --- 步骤 C: 确定发生哪一个反应 (mu) ---
+        # 核心概率论点：反应类型服从离散分布
+        r2 = np.random.random()
+        threshold = r2 * a0
+        
+        if threshold < a1:
+            # 反应 1: S + E -> ES
+            S -= 1
+            E -= 1
+            ES += 1
+        elif threshold < a1 + a2:
+            # 反应 2: ES -> S + E
+            S += 1
+            E += 1
+            ES -= 1
+        else:
+            # 反应 3: ES -> P + E
+            ES -= 1
+            P += 1
+            E += 1
+            
+        # 更新时间
+        t += tau
+        
+        # 记录数据
+        t_points.append(t)
+        s_points.append(S)
+        p_points.append(P)
+        es_points.append(ES)
+        
+    return t_points, s_points, p_points, es_points
+
+# 运行一次随机模拟
+t_stoch, s_stoch, p_stoch, es_stoch = gillespie_ssa(S_init, E_init, ES_init, P_init, t_final)
+
+# ==========================================
+# 4. 绘图与对比 (Visualization)
+# ==========================================
+plt.figure(figsize=(10, 6), dpi=120)
+
+# 绘制确定性解 (平滑虚线)
+plt.plot(t_grid, solution[:, 0], 'b--', linewidth=2, label='Deterministic [S] (ODE)')
+plt.plot(t_grid, solution[:, 3], 'g--', linewidth=2, label='Deterministic [P] (ODE)')
+plt.plot(t_grid, solution[:, 2], 'r--', linewidth=2, label='Deterministic [ES] (ODE)')
+
+# 绘制随机解 (阶梯状实线)
+# 使用 step 函数更能体现“跳跃”过程
+plt.step(t_stoch, s_stoch, 'b-', alpha=0.5, linewidth=1.5, where='post', label='Stochastic $X_S$ (Gillespie)')
+plt.step(t_stoch, p_stoch, 'g-', alpha=0.5, linewidth=1.5, where='post', label='Stochastic $X_P$ (Gillespie)')
+plt.step(t_stoch, es_stoch, 'r-', alpha=0.5, linewidth=1.5, where='post', label='Stochastic $X_{ES}$ (Gillespie)')
+
+# 图表装饰
+plt.title('Michaelis-Menten Kinetics: Deterministic vs. Stochastic Simulation', fontsize=14)
+plt.xlabel('Time (t)', fontsize=12)
+plt.ylabel('Number of Molecules', fontsize=12)
+plt.legend(loc='best')
+plt.grid(True, which='both', linestyle='--', alpha=0.5)
+
+# 显示
+plt.tight_layout()
+plt.show()
